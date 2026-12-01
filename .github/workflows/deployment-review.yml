@@ -58,12 +58,35 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
+      # With an empty repository, actions/checkout silently checks out this
+      # repository instead, so the settings are checked before and after.
+      - name: Platform settings are configured
+        env:
+          PLATFORM_REPOSITORY: ${{ vars.PLATFORM_REPOSITORY }}
+          PLATFORM_REF: ${{ vars.PLATFORM_REF }}
+        run: |
+          if [[ ! "$PLATFORM_REPOSITORY" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]]; then
+            echo "::error::Repository variable PLATFORM_REPOSITORY must be owner/repo of the ingestion platform (Settings > Secrets and variables > Actions > Variables)."; exit 1
+          fi
+          if [[ "$PLATFORM_REPOSITORY" == "$GITHUB_REPOSITORY" ]]; then
+            echo "::error::PLATFORM_REPOSITORY points at this repository; set it to the ingestion platform repository."; exit 1
+          fi
+          if [[ ! "$PLATFORM_REF" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::Repository variable PLATFORM_REF must be the full 40-character commit SHA the control plane runs."; exit 1
+          fi
       - uses: actions/checkout@v4
         with:
           repository: ${{ vars.PLATFORM_REPOSITORY }}
           ref: ${{ vars.PLATFORM_REF }}
           token: ${{ secrets.PLATFORM_READ_TOKEN || github.token }}
           path: .platform
+      - name: Platform checkout has the Terraform root and DAG generator
+        run: |
+          for path in terraform/variables.tf batch/dag_generator/generate_dags.py; do
+            if [[ ! -f ".platform/$path" ]]; then
+              echo "::error::.platform/$path is missing; PLATFORM_REF is not a platform commit with reviewed deployments."; exit 1
+            fi
+          done
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
@@ -114,12 +137,35 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
+      # With an empty repository, actions/checkout silently checks out this
+      # repository instead, so the settings are checked before and after.
+      - name: Platform settings are configured
+        env:
+          PLATFORM_REPOSITORY: ${{ vars.PLATFORM_REPOSITORY }}
+          PLATFORM_REF: ${{ vars.PLATFORM_REF }}
+        run: |
+          if [[ ! "$PLATFORM_REPOSITORY" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]]; then
+            echo "::error::Repository variable PLATFORM_REPOSITORY must be owner/repo of the ingestion platform (Settings > Secrets and variables > Actions > Variables)."; exit 1
+          fi
+          if [[ "$PLATFORM_REPOSITORY" == "$GITHUB_REPOSITORY" ]]; then
+            echo "::error::PLATFORM_REPOSITORY points at this repository; set it to the ingestion platform repository."; exit 1
+          fi
+          if [[ ! "$PLATFORM_REF" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::Repository variable PLATFORM_REF must be the full 40-character commit SHA the control plane runs."; exit 1
+          fi
       - uses: actions/checkout@v4
         with:
           repository: ${{ vars.PLATFORM_REPOSITORY }}
           ref: ${{ vars.PLATFORM_REF }}
           token: ${{ secrets.PLATFORM_READ_TOKEN || github.token }}
           path: .platform
+      - name: Platform checkout has the Terraform root and DAG generator
+        run: |
+          for path in terraform/variables.tf batch/dag_generator/generate_dags.py; do
+            if [[ ! -f ".platform/$path" ]]; then
+              echo "::error::.platform/$path is missing; PLATFORM_REF is not a platform commit with reviewed deployments."; exit 1
+            fi
+          done
       - uses: hashicorp/setup-terraform@v3
         with:
           terraform_version: ${{ vars.TERRAFORM_VERSION }}
