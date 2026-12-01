@@ -1,0 +1,10 @@
+{
+  "allowed_regions": ["asia-south1", "asia-south2", "us-central1"],
+  "allowed_machine_types": ["n1-standard-1", "n1-standard-2", "n1-standard-4", "n2-standard-2", "n2-standard-4", "e2-standard-2", "e2-standard-4"],
+  "max_dataflow_workers": 50,
+  "forbidden_roles": ["roles/owner", "roles/editor", "roles/iam.securityAdmin", "roles/resourcemanager.projectIamAdmin", "roles/iam.serviceAccountTokenCreator"],
+  "forbidden_role_suffixes": [".admin", "Admin"],
+  "allowed_admin_roles": [],
+  "public_members": ["allUsers", "allAuthenticatedUsers"],
+  "subscription_replacement_label": "allow-subscription-replacement"
+}

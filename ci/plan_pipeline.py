@@ -1,0 +1,156 @@
+"""Tasks 4.2 and 4.3: plan one pipeline against its own Terraform state.
+
+Mirrors the deployment worker (platform: deployment_execution.TerraformExecution
+and terraform_manager.write_runtime_tfvars): the platform's Terraform root is
+copied to a scratch folder, sibling folders are linked, a GCS backend points at
+the pipeline's state, and the worker's execution overrides are applied to the
+committed values. Differences: the plan never takes the state lock
+(-lock=false, the CI identity is read-only) and secret variables are empty.
+
+Writes to --out: plan.json (terraform show -json), summary.md, result.json
+(counts, delete/replace addresses, plan hash).
+"""
+import argparse
+import hashlib
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+# Same values the worker forces in an isolated execution.
+EXECUTION_OVERRIDES = {
+    'deploy_control_plane': False,
+    'create_shared_network_resources': False,
+    'manage_shared_target_iam': False,
+    'grant_orchestrator_act_as_on_function_sas': False,
+}
+PATH_VALUES = ('source_zip_path', 'streaming_dataflow_flex_template_gcs_path')
+GCS_BACKEND = 'terraform {\n  backend "gcs" {}\n}\n'
+# Same exclusions as the worker; the provider lock file is kept so CI resolves the same providers.
+IGNORED = shutil.ignore_patterns('.terraform', '*.tfstate*', '*.tfvars*', '*.tfplan', 'crash.log')
+
+
+def read_values(repo, project, pipeline, mode, base_sha, prefix='envs'):
+    """Committed values and deployment summary; destroy plans use the base commit's copy."""
+    folder = f'{prefix}/{project}/pipelines/{pipeline}'
+
+    def load(name):
+        if mode == 'plan':
+            path = Path(repo) / folder / name
+            return json.loads(path.read_text()) if path.exists() else None
+        shown = subprocess.run(['git', 'show', f'{base_sha}:{folder}/{name}'], cwd=repo, capture_output=True, text=True)
+        return json.loads(shown.stdout) if shown.returncode == 0 else None
+
+    values, deployment = load('terraform.tfvars.json'), load('deployment.json')
+    if values is None:
+        raise SystemExit(f'{folder}/terraform.tfvars.json is missing; nothing to plan.')
+    state = (deployment or {}).get('terraform_state') or {}
+    if not state.get('bucket') or not state.get('prefix') or '..' in state['prefix'].split('/'):
+        raise SystemExit(f'{folder}/deployment.json has no terraform_state; resubmit the change from the control plane.')
+    if values.get('project_id') != project or str(values.get('pipeline_id')) != pipeline:
+        raise SystemExit(f'{folder}/terraform.tfvars.json belongs to a different project or pipeline.')
+    return values, state
+
+
+def worker_values(values, terraform_root):
+    merged = dict(values, **EXECUTION_OVERRIDES)
+    for key in PATH_VALUES:
+        value = merged.get(key)
+        if isinstance(value, str) and value and not value.startswith(('gs://', '/')):
+            merged[key] = str((Path(terraform_root) / value).resolve())
+    return merged
+
+
+def prepare_workdir(platform_dir, scratch):
+    """Copy the Terraform root, link its siblings, add the GCS backend."""
+    platform_dir, scratch = Path(platform_dir), Path(scratch)
+    work = scratch / 'terraform'
+    shutil.copytree(platform_dir / 'terraform', work, ignore=IGNORED)
+    for sibling in platform_dir.iterdir():
+        if sibling.is_dir() and sibling.name not in ('terraform', '.git'):
+            (scratch / sibling.name).symlink_to(sibling.resolve(), target_is_directory=True)
+    (work / 'deployment_backend.tf').write_text(GCS_BACKEND)
+    return work
+
+
+def summarize(plan):
+    counts, deletes, replaces = {'create': 0, 'update': 0, 'delete': 0, 'replace': 0}, [], []
+    normalized = []
+    for change in plan.get('resource_changes', []):
+        actions = change['change']['actions']
+        if change.get('mode') == 'data' or actions in (['no-op'], ['read']):
+            continue
+        normalized.append({'address': change['address'], 'actions': actions, 'after': change['change'].get('after')})
+        if 'delete' in actions and 'create' in actions:
+            counts['replace'] += 1
+            replaces.append(change['address'])
+        elif actions == ['delete']:
+            counts['delete'] += 1
+            deletes.append(change['address'])
+        elif actions == ['create']:
+            counts['create'] += 1
+        elif actions == ['update']:
+            counts['update'] += 1
+    digest = hashlib.sha256(json.dumps(sorted(normalized, key=lambda item: item['address']), sort_keys=True,
+                                       separators=(',', ':')).encode()).hexdigest()
+    return {'counts': counts, 'deletes': sorted(deletes), 'replaces': sorted(replaces), 'plan_sha256': digest}
+
+
+def summary_markdown(project, pipeline, mode, result):
+    counts = result['counts']
+    lines = [f"### `{project}` / `{pipeline}` ({mode})", '',
+             f"{counts['create']} to create, {counts['update']} to update, {counts['replace']} to replace, {counts['delete']} to destroy.",
+             f"Plan hash: `{result['plan_sha256']}`"]
+    for title, items in (('Replaced', result['replaces']), ('Destroyed', result['deletes'])):
+        if items:
+            lines += ['', f'{title}:'] + [f'- `{address}`' for address in items]
+    return '\n'.join(lines) + '\n'
+
+
+def run(args, cwd, env):
+    completed = subprocess.run(['terraform', *args], cwd=cwd, env=env, capture_output=True, text=True)
+    if completed.returncode:
+        sys.stderr.write(completed.stdout[-4000:] + completed.stderr[-4000:])
+        raise SystemExit(f'terraform {args[0]} failed')
+    return completed.stdout
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser()
+    parser.add_argument('--repo', default='.')
+    parser.add_argument('--platform', required=True, help='Platform repository checkout at the released commit')
+    parser.add_argument('--project', required=True)
+    parser.add_argument('--pipeline', required=True)
+    parser.add_argument('--mode', choices=('plan', 'destroy'), required=True)
+    parser.add_argument('--base-sha', required=True)
+    parser.add_argument('--out', required=True)
+    args = parser.parse_args(argv)
+    values, state = read_values(args.repo, args.project, args.pipeline, args.mode, args.base_sha,
+                                os.getenv('PATH_PREFIX', 'envs').strip('/'))
+    out = Path(args.out)
+    out.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix='pipeline-plan-') as scratch:
+        work = prepare_workdir(args.platform, scratch)
+        var_file = work / 'pipeline.tfvars.json'
+        var_file.write_text(json.dumps(worker_values(values, Path(args.platform) / 'terraform'), indent=2, sort_keys=True))
+        env = {key: value for key, value in os.environ.items() if not key.startswith('TF_CLI_ARGS') and key not in ('TF_WORKSPACE', 'TF_DATA_DIR')}
+        env.update(TF_IN_AUTOMATION='1', TF_WORKSPACE='default', TF_DATA_DIR=str(Path(scratch) / 'tfdata'))
+        run(['init', '-input=false', '-no-color', '-backend-config=bucket=' + state['bucket'],
+             '-backend-config=prefix=' + state['prefix']], work, env)
+        run(['validate', '-no-color'], work, env)
+        run(['plan', '-input=false', '-no-color', '-lock=false', '-var-file=' + str(var_file), '-out=ci.tfplan',
+             *(['-destroy'] if args.mode == 'destroy' else [])], work, env)
+        plan = json.loads(run(['show', '-json', 'ci.tfplan'], work, env))
+    (out / 'plan.json').write_text(json.dumps(plan))
+    result = dict(summarize(plan), project=args.project, pipeline=args.pipeline, mode=args.mode)
+    (out / 'result.json').write_text(json.dumps(result, indent=2))
+    (out / 'summary.md').write_text(summary_markdown(args.project, args.pipeline, args.mode, result))
+    print(json.dumps(result))
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())

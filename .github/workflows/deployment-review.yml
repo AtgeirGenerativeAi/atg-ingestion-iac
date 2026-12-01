@@ -1,0 +1,185 @@
+# CI for control-plane pull requests (deploy, destroy, batch DAG, scaling and
+# revert changes). Make the `review-checks` job a required status check on the
+# base branch. Pin each action to a full commit SHA in your organization.
+#
+# Repository variables:
+#   GCP_WORKLOAD_IDENTITY_PROVIDER  terraform output github_actions_workload_identity_provider
+#   GCP_PLAN_SERVICE_ACCOUNT        terraform output github_actions_plan_service_account
+#   PLATFORM_REPOSITORY             owner/repo of the ingestion platform
+#   PLATFORM_REF                    platform commit the control plane runs (image release)
+#   TERRAFORM_VERSION               same Terraform version as the worker image
+#   CONTROL_PLANE_BOTS              GitHub App bot login(s), e.g. my-ingestion-app[bot]
+#   PATH_PREFIX                     DEPLOYMENT_REVIEW_PATH_PREFIX (default envs)
+#   GITLEAKS_VERSION                gitleaks release, e.g. 8.18.4
+# Repository secret:
+#   PLATFORM_READ_TOKEN             read-only token for PLATFORM_REPOSITORY, if private
+name: deployment-review
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, labeled, unlabeled]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deployment-review-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+env:
+  PATH_PREFIX: ${{ vars.PATH_PREFIX || 'envs' }}
+  PYTHONPATH: ${{ github.workspace }}/ci
+
+jobs:
+  detect:
+    runs-on: ubuntu-latest
+    outputs:
+      managed: ${{ steps.detect.outputs.managed }}
+      pipelines: ${{ steps.detect.outputs.pipelines }}
+      dags: ${{ steps.detect.outputs.dags }}
+      unmanaged: ${{ steps.detect.outputs.unmanaged }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - id: detect
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: python3 ci/changed_pipelines.py --base "$BASE_SHA" --head "$HEAD_SHA" >> "$GITHUB_OUTPUT"
+
+  checks:
+    needs: detect
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/checkout@v4
+        with:
+          repository: ${{ vars.PLATFORM_REPOSITORY }}
+          ref: ${{ vars.PLATFORM_REF }}
+          token: ${{ secrets.PLATFORM_READ_TOKEN || github.token }}
+          path: .platform
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install the DAG validator's imports
+        run: pip install --quiet flask psycopg2-binary
+      - name: Only the control plane edits control-plane files (4.6)
+        # Branch names and paths come from the pull request: pass them as data, never as script text.
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HEAD_REF: ${{ github.event.pull_request.head.ref }}
+          UNMANAGED: ${{ needs.detect.outputs.unmanaged }}
+          MANAGED: ${{ needs.detect.outputs.managed }}
+          BOTS: ${{ vars.CONTROL_PLANE_BOTS }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          python3 ci/check_authorship.py --repo "$GITHUB_REPOSITORY" --pr "$PR_NUMBER" \
+            --branch "$HEAD_REF" --managed "$MANAGED" --unmanaged "$UNMANAGED" --bots "$BOTS"
+      - name: Values, scaling and DAG files (4.4, 4.7)
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          git diff --name-only --diff-filter=d "$BASE_SHA...$HEAD_SHA" \
+            | python3 -c 'import json,sys; print(json.dumps([l.strip() for l in sys.stdin if l.strip()]))' > changed.json
+          python3 ci/check_files.py --platform .platform --files "$(cat changed.json)"
+      - name: Secret scanning (4.7)
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          GITLEAKS_VERSION: ${{ vars.GITLEAKS_VERSION || '8.18.4' }}
+        run: |
+          curl -sSfL "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz" | tar -xz gitleaks
+          ./gitleaks detect --source . --no-banner --redact --log-opts="$BASE_SHA..$HEAD_SHA"
+
+  plan:
+    needs: detect
+    if: needs.detect.outputs.pipelines != '[]' && needs.detect.outputs.pipelines != ''
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.detect.outputs.pipelines) }}
+    name: plan (${{ matrix.project }}/${{ matrix.pipeline }})
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/checkout@v4
+        with:
+          repository: ${{ vars.PLATFORM_REPOSITORY }}
+          ref: ${{ vars.PLATFORM_REF }}
+          token: ${{ secrets.PLATFORM_READ_TOKEN || github.token }}
+          path: .platform
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: ${{ vars.TERRAFORM_VERSION }}
+          terraform_wrapper: false
+      - uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ vars.GCP_PLAN_SERVICE_ACCOUNT }}
+      - name: Plan against the pipeline's own state (4.2, 4.3)
+        # Matrix values are folder names validated by ci/managed_paths.py; still passed as data.
+        env:
+          PROJECT: ${{ matrix.project }}
+          PIPELINE: ${{ matrix.pipeline }}
+          MODE: ${{ matrix.mode }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          python3 ci/plan_pipeline.py --platform .platform --project "$PROJECT" --pipeline "$PIPELINE" \
+            --mode "$MODE" --base-sha "$BASE_SHA" --out "reports/${PROJECT}__${PIPELINE}"
+      - name: Policy (4.5)
+        env:
+          PROJECT: ${{ matrix.project }}
+          PIPELINE: ${{ matrix.pipeline }}
+          LABELS: ${{ toJSON(github.event.pull_request.labels.*.name) }}
+        run: |
+          python3 ci/policy_check.py --plan "reports/${PROJECT}__${PIPELINE}/plan.json" \
+            --labels "$LABELS" --out "reports/${PROJECT}__${PIPELINE}/policy.md"
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: plan-${{ matrix.project }}__${{ matrix.pipeline }}
+          path: |
+            reports/*/summary.md
+            reports/*/policy.md
+            reports/*/result.json
+          if-no-files-found: ignore
+
+  review-checks:
+    needs: [detect, checks, plan]
+    if: always()
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: plan-*
+          path: reports
+          merge-multiple: true
+      - name: Plan summary comment (4.3)
+        if: needs.detect.outputs.managed == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          python3 ci/post_comment.py --repo "$GITHUB_REPOSITORY" --pr "$PR_NUMBER" --sha "$HEAD_SHA" --reports reports
+      - name: Gate
+        run: |
+          for result in "${{ needs.detect.result }}" "${{ needs.checks.result }}" "${{ needs.plan.result }}"; do
+            case "$result" in success|skipped) ;; *) echo "::error::A required check did not pass ($result)."; exit 1 ;; esac
+          done
