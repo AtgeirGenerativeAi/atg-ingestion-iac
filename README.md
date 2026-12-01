@@ -66,3 +66,4 @@ Differences from the task list:
 6. Pin every action in the workflow to a full commit SHA.
 
 Edit `ci/policy.json` for your allowed regions, machine types and worker maximum.
+date-1-12-26
