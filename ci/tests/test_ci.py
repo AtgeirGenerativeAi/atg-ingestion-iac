@@ -223,3 +223,35 @@ def test_comment_body(tmp_path):
     assert text.startswith(post_comment.MARKER) and 'abcdef123456' in text and 'Policy: passed.' in text
     assert 'Plan did not finish' in text
     assert 'No pipeline Terraform changes' in post_comment.body(tmp_path / 'missing', 'abc')
+
+
+def test_platform_ref_comes_from_the_newest_trailer(tmp_path):
+    root = tmp_path / 'refs'
+    root.mkdir()
+    git(root, 'init', '-q')
+    (root / 'a').write_text('a')
+    git(root, 'add', '.')
+    base = git(root, 'commit', '-qm', 'base')
+    old, new = 'a' * 40, 'b' * 40
+    for name, message in (('b', f'deploy: p\n\nPlatform-Ref: {old}\n'), ('c', f'deploy: p\n\nPlatform-Ref: {new}\n'), ('d', 'human edit')):
+        (root / name).write_text(name)
+        git(root, 'add', '.')
+        head = git(root, 'commit', '-qm', message)
+    cwd = os.getcwd()
+    os.chdir(root)
+    try:
+        assert changed_pipelines.trailer_ref(base, head) == new
+        assert changed_pipelines.trailer_ref(head, head) is None
+    finally:
+        os.chdir(cwd)
+    assert changed_pipelines.resolve_ref(new, old) == (new, 'pull request')
+    assert changed_pipelines.resolve_ref(None, old) == (old, 'PLATFORM_REF variable')
+    assert changed_pipelines.resolve_ref(None, 'main') == ('', '')
+
+
+def test_deployment_json_must_match_the_platform_commit():
+    path = f'{BASE}/deployment.json'
+    content = json.dumps({'platform_ref': 'a' * 40, 'terraform_state': {'bucket': 'b', 'prefix': 'p'}})
+    args = dict(sensitive=set(), policy=POLICY, validate_dag=None)
+    assert check_files.check_file(path, content, platform_ref='a' * 40, **args) == []
+    assert 'rendered by platform commit' in check_files.check_file(path, content, platform_ref='b' * 40, **args)[0]
