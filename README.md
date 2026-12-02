@@ -52,7 +52,7 @@ Differences from the task list:
 
 ## Setup
 
-1. CODEOWNERS names `@AtgeirGenerativeAi/platform`; that team needs write access to this repository.
+1. CODEOWNERS names `@atgeir-ingestion/platform`; that team needs write access to this repository.
 2. Branch protection on the base branch: require pull requests, CODEOWNERS
    review, dismissal of stale approvals on new commits, the `review-checks`
    status check, and no bypass for administrators.
