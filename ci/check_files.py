@@ -50,7 +50,7 @@ def dag_validator(platform):
     return _validate_generated_dag_source
 
 
-def check_file(path, content, *, sensitive, policy, validate_dag):
+def check_file(path, content, *, sensitive, policy, validate_dag, platform_ref=None):
     item = parse(path)
     if item is None:
         return []
@@ -70,6 +70,8 @@ def check_file(path, content, *, sensitive, policy, validate_dag):
     if item.kind == 'pipeline' and item.file == 'terraform.tfvars.json':
         if data.get('project_id') != item.project or str(data.get('pipeline_id')) != item.pipeline:
             problems.append(f'`{path}` names a different project or pipeline than its folder.')
+    if item.kind == 'pipeline' and item.file == 'deployment.json' and data.get('platform_ref') and data['platform_ref'] != platform_ref:
+        problems.append(f"`{path}` was rendered by platform commit `{data['platform_ref']}`, but CI is using `{platform_ref}`.")
     if item.kind == 'pipeline' and item.file == 'scaling.json':
         ceiling = data.get('dataflow_max_workers_ceiling')
         if not isinstance(ceiling, int) or isinstance(ceiling, bool) or ceiling < 1:
@@ -87,6 +89,7 @@ def main(argv=None):
     parser.add_argument('--platform', required=True)
     parser.add_argument('--files', required=True, help='JSON list of changed paths present at head')
     parser.add_argument('--policy', default=str(Path(__file__).with_name('policy.json')))
+    parser.add_argument('--platform-ref', help='Platform commit CI checked out')
     args = parser.parse_args(argv)
     paths = json.loads(args.files)
     sensitive, policy = sensitive_variables(args.platform), json.loads(Path(args.policy).read_text())
@@ -95,7 +98,8 @@ def main(argv=None):
     for path in paths:
         file = Path(args.repo) / path
         if file.exists():
-            problems += check_file(path, file.read_text(encoding='utf-8'), sensitive=sensitive, policy=policy, validate_dag=validate_dag)
+            problems += check_file(path, file.read_text(encoding='utf-8'), sensitive=sensitive, policy=policy,
+                                   validate_dag=validate_dag, platform_ref=args.platform_ref)
     for item in problems:
         print(f'::error::{item}')
     print('Files: ' + ('passed' if not problems else 'failed'))

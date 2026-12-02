@@ -6,7 +6,8 @@
 #   GCP_WORKLOAD_IDENTITY_PROVIDER  terraform output github_actions_workload_identity_provider
 #   GCP_PLAN_SERVICE_ACCOUNT        terraform output github_actions_plan_service_account
 #   PLATFORM_REPOSITORY             owner/repo of the ingestion platform
-#   PLATFORM_REF                    platform commit the control plane runs (image release)
+#   PLATFORM_REF                    optional fallback; normally the platform commit comes from the
+#                                   Platform-Ref trailer the control plane writes on its commits
 #   TERRAFORM_VERSION               same Terraform version as the worker image
 #   CONTROL_PLANE_BOTS              GitHub App bot login(s), e.g. my-ingestion-app[bot]
 #   PATH_PREFIX                     DEPLOYMENT_REVIEW_PATH_PREFIX (default envs)
@@ -38,6 +39,8 @@ jobs:
       pipelines: ${{ steps.detect.outputs.pipelines }}
       dags: ${{ steps.detect.outputs.dags }}
       unmanaged: ${{ steps.detect.outputs.unmanaged }}
+      platform_ref: ${{ steps.detect.outputs.platform_ref }}
+      platform_ref_source: ${{ steps.detect.outputs.platform_ref_source }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -46,6 +49,7 @@ jobs:
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PLATFORM_REF_FALLBACK: ${{ vars.PLATFORM_REF }}
         run: python3 ci/changed_pipelines.py --base "$BASE_SHA" --head "$HEAD_SHA" >> "$GITHUB_OUTPUT"
 
   checks:
@@ -58,16 +62,47 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
+      # The platform commit comes from the control plane's Platform-Ref commit
+      # trailer (PLATFORM_REF is only a fallback). With an empty repository,
+      # actions/checkout silently checks out this repository instead, so the
+      # settings are checked before and after.
+      - name: Platform settings are configured
+        if: needs.detect.outputs.managed == 'true'
+        env:
+          PLATFORM_REPOSITORY: ${{ vars.PLATFORM_REPOSITORY }}
+          PLATFORM_REF: ${{ needs.detect.outputs.platform_ref }}
+          PLATFORM_REF_SOURCE: ${{ needs.detect.outputs.platform_ref_source }}
+        run: |
+          if [[ ! "$PLATFORM_REPOSITORY" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]]; then
+            echo "::error::Repository variable PLATFORM_REPOSITORY must be owner/repo of the ingestion platform (Settings > Secrets and variables > Actions > Variables)."; exit 1
+          fi
+          if [[ "$PLATFORM_REPOSITORY" == "$GITHUB_REPOSITORY" ]]; then
+            echo "::error::PLATFORM_REPOSITORY points at this repository; set it to the ingestion platform repository."; exit 1
+          fi
+          if [[ ! "$PLATFORM_REF" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::No platform commit: the control plane's commits carry no Platform-Ref trailer (its image was built from uncommitted changes) and the PLATFORM_REF fallback variable is not set to a full commit SHA."; exit 1
+          fi
+          echo "Platform commit \`$PLATFORM_REF\` (from the $PLATFORM_REF_SOURCE)." >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/checkout@v4
+        if: needs.detect.outputs.managed == 'true'
         with:
           repository: ${{ vars.PLATFORM_REPOSITORY }}
-          ref: ${{ vars.PLATFORM_REF }}
+          ref: ${{ needs.detect.outputs.platform_ref }}
           token: ${{ secrets.PLATFORM_READ_TOKEN || github.token }}
           path: .platform
+      - name: Platform checkout has the Terraform root and DAG generator
+        if: needs.detect.outputs.managed == 'true'
+        run: |
+          for path in terraform/variables.tf batch/dag_generator/generate_dags.py; do
+            if [[ ! -f ".platform/$path" ]]; then
+              echo "::error::.platform/$path is missing; the platform commit predates reviewed deployments."; exit 1
+            fi
+          done
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
       - name: Install the DAG validator's imports
+        if: needs.detect.outputs.managed == 'true'
         run: pip install --quiet flask psycopg2-binary
       - name: Only the control plane edits control-plane files (4.6)
         # Branch names and paths come from the pull request: pass them as data, never as script text.
@@ -82,13 +117,16 @@ jobs:
           python3 ci/check_authorship.py --repo "$GITHUB_REPOSITORY" --pr "$PR_NUMBER" \
             --branch "$HEAD_REF" --managed "$MANAGED" --unmanaged "$UNMANAGED" --bots "$BOTS"
       - name: Values, scaling and DAG files (4.4, 4.7)
+        # Pull requests without control-plane files have nothing to check here.
+        if: needs.detect.outputs.managed == 'true'
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PLATFORM_REF: ${{ needs.detect.outputs.platform_ref }}
         run: |
           git diff --name-only --diff-filter=d "$BASE_SHA...$HEAD_SHA" \
             | python3 -c 'import json,sys; print(json.dumps([l.strip() for l in sys.stdin if l.strip()]))' > changed.json
-          python3 ci/check_files.py --platform .platform --files "$(cat changed.json)"
+          python3 ci/check_files.py --platform .platform --platform-ref "$PLATFORM_REF" --files "$(cat changed.json)"
       - name: Secret scanning (4.7)
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
@@ -114,12 +152,39 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
+      # The platform commit comes from the control plane's Platform-Ref commit
+      # trailer (PLATFORM_REF is only a fallback). With an empty repository,
+      # actions/checkout silently checks out this repository instead, so the
+      # settings are checked before and after.
+      - name: Platform settings are configured
+        env:
+          PLATFORM_REPOSITORY: ${{ vars.PLATFORM_REPOSITORY }}
+          PLATFORM_REF: ${{ needs.detect.outputs.platform_ref }}
+          PLATFORM_REF_SOURCE: ${{ needs.detect.outputs.platform_ref_source }}
+        run: |
+          if [[ ! "$PLATFORM_REPOSITORY" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]]; then
+            echo "::error::Repository variable PLATFORM_REPOSITORY must be owner/repo of the ingestion platform (Settings > Secrets and variables > Actions > Variables)."; exit 1
+          fi
+          if [[ "$PLATFORM_REPOSITORY" == "$GITHUB_REPOSITORY" ]]; then
+            echo "::error::PLATFORM_REPOSITORY points at this repository; set it to the ingestion platform repository."; exit 1
+          fi
+          if [[ ! "$PLATFORM_REF" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::No platform commit: the control plane's commits carry no Platform-Ref trailer (its image was built from uncommitted changes) and the PLATFORM_REF fallback variable is not set to a full commit SHA."; exit 1
+          fi
+          echo "Platform commit \`$PLATFORM_REF\` (from the $PLATFORM_REF_SOURCE)." >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/checkout@v4
         with:
           repository: ${{ vars.PLATFORM_REPOSITORY }}
-          ref: ${{ vars.PLATFORM_REF }}
+          ref: ${{ needs.detect.outputs.platform_ref }}
           token: ${{ secrets.PLATFORM_READ_TOKEN || github.token }}
           path: .platform
+      - name: Platform checkout has the Terraform root and DAG generator
+        run: |
+          for path in terraform/variables.tf batch/dag_generator/generate_dags.py; do
+            if [[ ! -f ".platform/$path" ]]; then
+              echo "::error::.platform/$path is missing; the platform commit predates reviewed deployments."; exit 1
+            fi
+          done
       - uses: hashicorp/setup-terraform@v3
         with:
           terraform_version: ${{ vars.TERRAFORM_VERSION }}

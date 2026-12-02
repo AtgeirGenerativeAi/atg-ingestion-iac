@@ -8,8 +8,10 @@ merged, approved files.
 
 Seeded from `infra-repo-template/` in the platform repository; change the CI
 there first and copy it here. The Terraform root module is not stored here: CI
-checks out the platform repository at the release the control plane runs
-(`PLATFORM_REF`), so plans use the same code as the deployment worker.
+checks out the platform repository at the commit the control plane was built
+from, so plans use the same code as the deployment worker. The control plane
+names that commit in a `Platform-Ref:` trailer on every commit it makes, and in
+`deployment.json` for deploys.
 
 ## Layout written by the control plane
 
@@ -58,11 +60,17 @@ Differences from the task list:
    and the review variables, then apply.
 4. Repository variables: `GCP_WORKLOAD_IDENTITY_PROVIDER` and
    `GCP_PLAN_SERVICE_ACCOUNT` (Terraform outputs), `PLATFORM_REPOSITORY`,
-   `PLATFORM_REF`, `TERRAFORM_VERSION`, `CONTROL_PLANE_BOTS` (the App's bot login,
-   for example `my-ingestion-app[bot]`), `PATH_PREFIX` if not `envs`,
-   `GITLEAKS_VERSION`. Secret: `PLATFORM_READ_TOKEN` if the platform repository
-   is private.
-5. Update `PLATFORM_REF` whenever a new control-plane release is deployed.
+   `TERRAFORM_VERSION` (the backend image's Terraform, `1.9.8` today),
+   `CONTROL_PLANE_BOTS` (the App's bot login, for example
+   `my-ingestion-app[bot]`), `PATH_PREFIX` if not `envs`, `GITLEAKS_VERSION`.
+   Secret: `PLATFORM_READ_TOKEN` if the platform repository is private.
+5. `PLATFORM_REF` is optional: a fallback commit for pull requests whose
+   control-plane commits carry no `Platform-Ref` trailer. The control plane
+   omits the trailer when its image was built from uncommitted changes; build
+   images from a pushed commit instead.
 6. Pin every action in the workflow to a full commit SHA.
+
+The platform commit must exist on GitHub: push it before deploying an image
+built from it, or CI cannot check it out.
 
 Edit `ci/policy.json` for your allowed regions, machine types and worker maximum.
