@@ -1,4 +1,4 @@
 {
-  "dataflow_max_workers_ceiling": 2,
+  "dataflow_max_workers_ceiling": 4,
   "pipeline_id": "f43d2db1-5be4-42ed-8e81-138fe4b4cecb"
 }
