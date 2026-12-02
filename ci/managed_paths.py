@@ -18,6 +18,14 @@ PREFIX = os.getenv('PATH_PREFIX', 'envs').strip('/')
 SEGMENT = r'[A-Za-z0-9_.-]+'
 PIPELINE_FILES = ('terraform.tfvars.json', 'deployment.json', 'scaling.json')
 BRANCH = re.compile(r'^(deploy|redeploy|destroy|rollback|batch|scaling|revert)/')
+# Revert pull requests record a revert the control plane has already applied;
+# merging one applies nothing and only unlocks the pipeline, so CI does not plan it.
+# The workflow's plan job repeats this prefix in its `if:`.
+RECORD_ONLY = re.compile(r'^revert/')
+
+
+def record_only(branch):
+    return bool(RECORD_ONLY.match(branch or ''))
 
 
 @dataclass(frozen=True)

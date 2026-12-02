@@ -138,7 +138,11 @@ jobs:
 
   plan:
     needs: detect
-    if: needs.detect.outputs.pipelines != '[]' && needs.detect.outputs.pipelines != ''
+    # Revert pull requests record a revert the control plane already applied; merging
+    # them applies nothing (ci/managed_paths.py RECORD_ONLY), so there is nothing to plan.
+    if: >-
+      needs.detect.outputs.pipelines != '[]' && needs.detect.outputs.pipelines != '' &&
+      !startsWith(github.event.pull_request.head.ref, 'revert/')
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -241,8 +245,10 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          HEAD_REF: ${{ github.event.pull_request.head.ref }}
         run: |
-          python3 ci/post_comment.py --repo "$GITHUB_REPOSITORY" --pr "$PR_NUMBER" --sha "$HEAD_SHA" --reports reports
+          python3 ci/post_comment.py --repo "$GITHUB_REPOSITORY" --pr "$PR_NUMBER" --sha "$HEAD_SHA" --reports reports \
+            --branch "$HEAD_REF"
       - name: Gate
         run: |
           for result in "${{ needs.detect.result }}" "${{ needs.checks.result }}" "${{ needs.plan.result }}"; do
