@@ -1,0 +1,73 @@
+{
+  "change_type": "deploy",
+  "deployment_id": "e2e-deploy-003",
+  "platform_ref": "59dfc4a71841c209259fa59bedd6c055b7be22d6",
+  "request": {
+    "auth_method": "application_default",
+    "aws_region": "",
+    "aws_sqs_queue_url": "",
+    "bq_dataset_id": "e2e_target",
+    "bq_project_id": "atg-ingestion-iac",
+    "bq_table_id": "orders",
+    "configuration_snapshot": {
+      "alerts": [],
+      "mappings": []
+    },
+    "created_by": "e2e-tester@atgeir.test",
+    "deep_array_mode": "EXPLODE",
+    "deployment_id": "e2e-deploy-003",
+    "destination_configs": [
+      {
+        "config": {
+          "dataset_id": "e2e_target",
+          "project_id": "atg-ingestion-iac",
+          "table_id": "orders"
+        },
+        "sink_type": "bigquery_storage_write"
+      }
+    ],
+    "env_name": "dev",
+    "flattening_mode": "NO",
+    "force_dataflow_restart": false,
+    "function_name": "atg-ing-iac-pipe-event-streaming-platform-fn",
+    "location": "asia-south1",
+    "max_workers": 2,
+    "migrate_pubsub_subscription": false,
+    "min_workers": 1,
+    "orchestrator_service_name": "orchestrator-atg-ing-iac-pipe",
+    "pipeline_id": "f43d2db1-5be4-42ed-8e81-138fe4b4cecb",
+    "pipeline_name": "e2e-orders",
+    "pipeline_prefix": "atg-ing-iac-pipe",
+    "project_id": "atg-ingestion-iac",
+    "project_prefix": "atg-ing-iac",
+    "region": "asia-south1",
+    "retained_source_subscriptions": {},
+    "runtime_mode": "dataflow",
+    "scheduler_cron": "*/25 * * * *",
+    "scheduler_enabled": false,
+    "scheduler_job_name": "atg-ing-iac-pipe-event-streaming-platform-job-ploy-003",
+    "scheduler_paused": true,
+    "scheduler_timezone": "Etc/UTC",
+    "shared_streaming_cf_url": "https://asia-south1-atg-ingestion-iac.cloudfunctions.net/atg-ing-iac-pipe-event-streaming-platform-fn",
+    "source_bucket_name": "atg-ingestion-iac-source-code",
+    "source_object_name": "artifacts/code.zip",
+    "source_pubsub_subscription": "projects/atg-ingestion-iac/subscriptions/pipeline-f43d2db1-5be4-42ed-8e81-138fe4b4cecb",
+    "source_pubsub_subscription_managed": true,
+    "source_pubsub_topic": "projects/atg-ingestion-iac/topics/e2e-orders",
+    "source_type": "gcp_pubsub",
+    "source_zip_path": "../streaming/export/code.zip",
+    "sql_db_name": "atg_ing_iac_db",
+    "sql_instance_name": "atg-ing-iac-pg-control-plane-db",
+    "sql_user_name": "atg_ing_iac_user",
+    "sql_user_password_secret_id": "atg-ing-iac-pipe-atg-ingestion-iac-sql-user-password",
+    "subnet_cidr": "10.10.0.0/24",
+    "subnet_name": "subnet-atg-ing-iac-pipe",
+    "terraform_deployer_member": "serviceAccount:sa-cp-a9036a1ff6-or@atg-ingestion-iac.iam.gserviceaccount.com",
+    "vpc_name": "vpc-atg-ing-iac-pipe",
+    "worker_machine_type": "n1-standard-2"
+  },
+  "terraform_state": {
+    "bucket": "atg-ingestion-iac-source-code",
+    "prefix": "deployment-pipelines/atg-ingestion-iac/f43d2db1-5be4-42ed-8e81-138fe4b4cecb"
+  }
+}
