@@ -9,10 +9,19 @@ import subprocess
 import sys
 from pathlib import Path
 
+from managed_paths import record_only
+
 MARKER = '<!-- deployment-review-plan -->'
+RECORD_ONLY_NOTE = (
+    'This pull request records a revert the control plane has already applied. '
+    'Merging it changes no infrastructure: it brings the repository back in line with what is running '
+    'and unlocks the pipeline. No Terraform plan is run; the revert report is in the pull request description.\n'
+)
 
 
-def body(reports, sha):
+def body(reports, sha, branch=None):
+    if record_only(branch):
+        return f'{MARKER}\n## Revert record for `{sha[:12]}`\n\n{RECORD_ONLY_NOTE}'
     sections = []
     for folder in sorted(path for path in Path(reports).iterdir() if path.is_dir()) if Path(reports).exists() else []:
         parts = [(folder / name).read_text() for name in ('summary.md', 'policy.md') if (folder / name).exists()]
@@ -35,8 +44,9 @@ def main(argv=None):
     parser.add_argument('--pr', required=True, type=int)
     parser.add_argument('--sha', required=True)
     parser.add_argument('--reports', required=True)
+    parser.add_argument('--branch', default='', help='Head branch of the pull request')
     args = parser.parse_args(argv)
-    text = body(args.reports, args.sha)
+    text = body(args.reports, args.sha, args.branch)
     existing = gh('--paginate', f'repos/{args.repo}/issues/{args.pr}/comments', '--jq', f'.[] | select(.body | startswith("{MARKER}")) | .id')
     ids = [line for line in existing.split() if line]
     if ids:

@@ -43,6 +43,10 @@ Differences from the task list:
 - DAG files are validated, not regenerated. Rendering needs live
   control-plane data and stamps the render time, so the control plane uploads
   the reviewed files themselves.
+- Revert pull requests (`revert/` branches) are not planned. The control plane
+  has already reverted the failed apply when it opens one; merging it changes
+  no infrastructure and only unlocks the pipeline. CI still checks authorship,
+  files and secrets, and the comment says no plan was run.
 - The plan hash is informational. The control plane does not re-plan before
   apply; it re-renders values and refuses to apply if they differ from the
   merged files.

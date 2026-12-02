@@ -284,6 +284,18 @@ def test_comment_body(tmp_path):
     assert 'No pipeline Terraform changes' in post_comment.body(tmp_path / 'missing', 'abc')
 
 
+def test_revert_pull_requests_are_records_not_plans(tmp_path):
+    """A revert PR's merge applies nothing, so CI explains that instead of gating a destroy plan."""
+    assert managed_paths.record_only('revert/project/p/deploy-1')
+    for branch in ('deploy/project/p/d', 'destroy/project/p/c', 'rollback/project/p/c', 'feature/revert/x', '', None):
+        assert not managed_paths.record_only(branch), branch
+    text = post_comment.body(tmp_path / 'missing', 'abcdef1234567890', 'revert/project/p/deploy-1')
+    assert text.startswith(post_comment.MARKER) and 'already applied' in text and 'No Terraform plan is run' in text
+    workflow = (CI.parent / '.github' / 'workflows' / 'deployment-review.yml').read_text()
+    assert "!startsWith(github.event.pull_request.head.ref, 'revert/')" in workflow
+    assert '--branch "$HEAD_REF"' in workflow
+
+
 def test_platform_ref_comes_from_the_newest_trailer(tmp_path):
     root = tmp_path / 'refs'
     root.mkdir()
