@@ -245,6 +245,53 @@ if [ "$1" = show ]; then cat {tmp_path / 'plan.json'}; fi
     assert 'empty state' in (out / 'summary.md').read_text()
 
 
+def test_destroy_targets_keep_transport_like_the_control_plane():
+    job = ('google_dataflow_flex_template_job.streaming_job[0]', 'google_dataflow_flex_template_job', ['delete'], None)
+    sub = ('google_pubsub_subscription.native_source[0]', 'google_pubsub_subscription', ['delete'], None)
+    iam = ('google_pubsub_subscription_iam_member.viewer[0]', 'google_pubsub_subscription_iam_member', ['delete'], None)
+    assert plan_pipeline.destroy_targets(plan_with(job, sub, iam)) == (
+        [job[0]], sorted([sub[0], iam[0]]), [])
+    # Without retained transport, IAM members are removed with the rest.
+    assert plan_pipeline.destroy_targets(plan_with(job, iam)) == (sorted([job[0], iam[0]]), [], [])
+    # Any other resource type stops the control plane's destroy, so nothing is removed.
+    bucket = ('google_storage_bucket.extra', 'google_storage_bucket', ['delete'], None)
+    assert plan_pipeline.destroy_targets(plan_with(job, bucket)) == ([], [], [bucket[0]])
+
+
+def test_destroy_plans_only_what_the_control_plane_removes(repo, tmp_path, monkeypatch):
+    root, base = repo
+    platform = tmp_path / 'platform'
+    (platform / 'terraform').mkdir(parents=True)
+    (platform / 'terraform' / 'main.tf').write_text('# root module\n')
+    job = ('google_dataflow_flex_template_job.streaming_job[0]', 'google_dataflow_flex_template_job', ['delete'], None)
+    sub = ('google_pubsub_subscription.native_source[0]', 'google_pubsub_subscription', ['delete'], None)
+    (tmp_path / 'full.json').write_text(json.dumps(plan_with(job, sub)))
+    (tmp_path / 'targeted.json').write_text(json.dumps(plan_with(job)))
+    log = tmp_path / 'terraform.log'
+    fake = tmp_path / 'bin' / 'terraform'
+    fake.parent.mkdir()
+    fake.write_text(f'''#!/usr/bin/env bash
+echo "$*" >> {log}
+if [ "$1" = plan ]; then case "$*" in *-target=*) echo targeted > {tmp_path / 'which'};; *) echo full > {tmp_path / 'which'};; esac; fi
+if [ "$1" = show ]; then cat {tmp_path}/$(cat {tmp_path / 'which'}).json; fi
+''')
+    fake.chmod(0o755)
+    monkeypatch.setenv('PATH', f'{fake.parent}{os.pathsep}{os.environ["PATH"]}')
+    monkeypatch.setattr(plan_pipeline, 'state_exists', lambda bucket, prefix: True)
+    out = tmp_path / 'out'
+    assert plan_pipeline.main(['--repo', str(root), '--platform', str(platform), '--project', 'project', '--pipeline', PIPELINE,
+                               '--mode', 'destroy', '--base-sha', base, '--out', str(out)]) == 0
+    plans = [line for line in log.read_text().splitlines() if line.startswith('plan ')]
+    assert len(plans) == 2 and '-destroy' in plans[0] and '-target=' not in plans[0]
+    assert f'-target={job[0]}' in plans[1] and sub[0] not in plans[1]
+    result = json.loads((out / 'result.json').read_text())
+    assert result['deletes'] == [job[0]] and result['retained'] == [sub[0]] and result['counts']['delete'] == 1
+    summary = (out / 'summary.md').read_text()
+    assert 'Retained' in summary and sub[0] in summary
+    # The policy check sees only the real deletions, so a kept subscription needs no label.
+    assert policy_check.check(json.loads((out / 'plan.json').read_text()), POLICY) == []
+
+
 def test_state_lookup_distinguishes_missing_from_errors(monkeypatch):
     import urllib.error
     monkeypatch.setattr(plan_pipeline.subprocess, 'run',

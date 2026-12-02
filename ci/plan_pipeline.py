@@ -10,8 +10,13 @@ A pipeline with no state yet (its first deploy) is planned against an empty
 local state, because `terraform init` would otherwise create the remote state
 object, which the read-only identity cannot do.
 
+A destroy is planned the way the control plane destroys (platform:
+pipeline_destruction_cloud): Pub/Sub transport and the IAM kept with it are
+retained, only the remaining resources are targeted, and a state holding any
+other resource type is reported, because the control plane stops for review.
+
 Writes to --out: plan.json (terraform show -json), summary.md, result.json
-(counts, delete/replace addresses, plan hash).
+(counts, delete/replace addresses, plan hash, retained addresses).
 """
 import argparse
 import hashlib
@@ -37,6 +42,11 @@ PATH_VALUES = ('source_zip_path', 'streaming_dataflow_flex_template_gcs_path')
 GCS_BACKEND = 'terraform {\n  backend "gcs" {}\n}\n'
 # Same exclusions as the worker; the provider lock file is kept so CI resolves the same providers.
 IGNORED = shutil.ignore_patterns('.terraform', '*.tfstate*', '*.tfvars*', '*.tfplan', 'crash.log')
+# Same sets as the platform's destroy (pipeline_destruction_cloud.DESTROYABLE_TYPES / RETAINED_TRANSPORT_TYPES).
+DESTROYABLE_TYPES = frozenset({'google_cloud_scheduler_job', 'google_dataflow_flex_template_job', 'google_pubsub_topic',
+                               'google_pubsub_subscription', 'google_pubsub_topic_iam_member',
+                               'google_pubsub_subscription_iam_member'})
+RETAINED_TRANSPORT_TYPES = frozenset({'google_pubsub_subscription', 'google_pubsub_topic'})
 
 
 def read_values(repo, project, pipeline, mode, base_sha, prefix='envs'):
@@ -101,6 +111,24 @@ def prepare_workdir(platform_dir, scratch, remote_state=True):
     return work
 
 
+def destroy_targets(plan):
+    """Split a full destroy plan as the control plane does: (removed, retained, unreviewed) addresses."""
+    deletes = [change for change in plan.get('resource_changes', [])
+               if change.get('mode') != 'data' and change['change']['actions'] == ['delete']]
+    unreviewed = sorted(change['address'] for change in deletes if change['type'] not in DESTROYABLE_TYPES)
+    retained = sorted(change['address'] for change in deletes if change['type'] in RETAINED_TRANSPORT_TYPES)
+    removed = []
+    for change in deletes:
+        if change['type'] not in DESTROYABLE_TYPES or change['type'] in RETAINED_TRANSPORT_TYPES:
+            continue
+        if retained and change['type'].endswith('_iam_member'):
+            retained.append(change['address'])
+        else:
+            removed.append(change['address'])
+    # The control plane removes nothing while any resource needs ownership review.
+    return ([] if unreviewed else sorted(removed)), sorted(retained), unreviewed
+
+
 def summarize(plan):
     counts, deletes, replaces = {'create': 0, 'update': 0, 'delete': 0, 'replace': 0}, [], []
     normalized = []
@@ -131,9 +159,13 @@ def summary_markdown(project, pipeline, mode, result):
              f"Plan hash: `{result['plan_sha256']}`"]
     if result.get('new_state'):
         lines += ['', 'No Terraform state exists for this pipeline yet; planned against an empty state.']
-    for title, items in (('Replaced', result['replaces']), ('Destroyed', result['deletes'])):
+    for title, items in (('Replaced', result['replaces']), ('Destroyed', result['deletes']),
+                         ('Retained (Pub/Sub transport is kept so unread messages are not lost)', result.get('retained'))):
         if items:
             lines += ['', f'{title}:'] + [f'- `{address}`' for address in items]
+    if result.get('unreviewed'):
+        lines += ['', 'The control plane will not destroy this pipeline: its state holds resources that need ownership review:']
+        lines += [f'- `{address}`' for address in result['unreviewed']]
     return '\n'.join(lines) + '\n'
 
 
@@ -170,12 +202,25 @@ def main(argv=None):
                    if remote_state else [])
         run(['init', '-input=false', '-no-color', *backend], work, env)
         run(['validate', '-no-color'], work, env)
-        run(['plan', '-input=false', '-no-color', '-lock=false', '-var-file=' + str(var_file), '-out=ci.tfplan',
-             *(['-destroy'] if args.mode == 'destroy' else [])], work, env)
-        plan = json.loads(run(['show', '-json', 'ci.tfplan'], work, env))
+        plan_args = ['plan', '-input=false', '-no-color', '-lock=false', '-var-file=' + str(var_file), '-out=ci.tfplan']
+        retained, unreviewed = [], []
+        if args.mode == 'destroy':
+            run([*plan_args, '-destroy'], work, env)
+            removed, retained, unreviewed = destroy_targets(json.loads(run(['show', '-json', 'ci.tfplan'], work, env)))
+            plan = {'resource_changes': []}
+            if removed:
+                run([*plan_args, '-destroy', *[f'-target={address}' for address in removed]], work, env)
+                plan = json.loads(run(['show', '-json', 'ci.tfplan'], work, env))
+                touched = {change['address'] for change in plan.get('resource_changes', [])
+                           if change.get('mode') != 'data' and change['change']['actions'] not in (['no-op'], ['read'])}
+                if touched - set(removed):
+                    raise SystemExit('The destroy plan touches retained resources: ' + ', '.join(sorted(touched - set(removed))))
+        else:
+            run(plan_args, work, env)
+            plan = json.loads(run(['show', '-json', 'ci.tfplan'], work, env))
     (out / 'plan.json').write_text(json.dumps(plan))
     result = dict(summarize(plan), project=args.project, pipeline=args.pipeline, mode=args.mode,
-                  new_state=not remote_state)
+                  new_state=not remote_state, retained=retained, unreviewed=unreviewed)
     (out / 'result.json').write_text(json.dumps(result, indent=2))
     (out / 'summary.md').write_text(summary_markdown(args.project, args.pipeline, args.mode, result))
     print(json.dumps(result))
