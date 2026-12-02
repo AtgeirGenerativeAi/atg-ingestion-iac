@@ -6,6 +6,9 @@ copied to a scratch folder, sibling folders are linked, a GCS backend points at
 the pipeline's state, and the worker's execution overrides are applied to the
 committed values. Differences: the plan never takes the state lock
 (-lock=false, the CI identity is read-only) and secret variables are empty.
+A pipeline with no state yet (its first deploy) is planned against an empty
+local state, because `terraform init` would otherwise create the remote state
+object, which the read-only identity cannot do.
 
 Writes to --out: plan.json (terraform show -json), summary.md, result.json
 (counts, delete/replace addresses, plan hash).
@@ -18,6 +21,9 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import urllib.error
+import urllib.parse
+import urllib.request
 from pathlib import Path
 
 # Same values the worker forces in an isolated execution.
@@ -64,15 +70,34 @@ def worker_values(values, terraform_root):
     return merged
 
 
-def prepare_workdir(platform_dir, scratch):
-    """Copy the Terraform root, link its siblings, add the GCS backend."""
+def state_exists(bucket, prefix):
+    """True when the pipeline's default.tfstate exists; a read-only object lookup."""
+    token = subprocess.run(['gcloud', 'auth', 'print-access-token'], capture_output=True, text=True)
+    if token.returncode or not token.stdout.strip():
+        raise SystemExit('Could not get a Google access token to look up the pipeline state: ' + token.stderr[-1000:])
+    name = urllib.parse.quote(f"{prefix.rstrip('/')}/default.tfstate", safe='')
+    request = urllib.request.Request(
+        f'https://storage.googleapis.com/storage/v1/b/{urllib.parse.quote(bucket, safe="")}/o/{name}?fields=name',
+        headers={'Authorization': 'Bearer ' + token.stdout.strip()})
+    try:
+        with urllib.request.urlopen(request, timeout=30):
+            return True
+    except urllib.error.HTTPError as error:
+        if error.code == 404:
+            return False
+        raise SystemExit(f'Looking up gs://{bucket}/{prefix}/default.tfstate failed: HTTP {error.code}')
+
+
+def prepare_workdir(platform_dir, scratch, remote_state=True):
+    """Copy the Terraform root, link its siblings, add the GCS backend when the state exists."""
     platform_dir, scratch = Path(platform_dir), Path(scratch)
     work = scratch / 'terraform'
     shutil.copytree(platform_dir / 'terraform', work, ignore=IGNORED)
     for sibling in platform_dir.iterdir():
         if sibling.is_dir() and sibling.name not in ('terraform', '.git'):
             (scratch / sibling.name).symlink_to(sibling.resolve(), target_is_directory=True)
-    (work / 'deployment_backend.tf').write_text(GCS_BACKEND)
+    if remote_state:
+        (work / 'deployment_backend.tf').write_text(GCS_BACKEND)
     return work
 
 
@@ -104,6 +129,8 @@ def summary_markdown(project, pipeline, mode, result):
     lines = [f"### `{project}` / `{pipeline}` ({mode})", '',
              f"{counts['create']} to create, {counts['update']} to update, {counts['replace']} to replace, {counts['delete']} to destroy.",
              f"Plan hash: `{result['plan_sha256']}`"]
+    if result.get('new_state'):
+        lines += ['', 'No Terraform state exists for this pipeline yet; planned against an empty state.']
     for title, items in (('Replaced', result['replaces']), ('Destroyed', result['deletes'])):
         if items:
             lines += ['', f'{title}:'] + [f'- `{address}`' for address in items]
@@ -132,20 +159,23 @@ def main(argv=None):
                                 os.getenv('PATH_PREFIX', 'envs').strip('/'))
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
+    remote_state = state_exists(state['bucket'], state['prefix'])
     with tempfile.TemporaryDirectory(prefix='pipeline-plan-') as scratch:
-        work = prepare_workdir(args.platform, scratch)
+        work = prepare_workdir(args.platform, scratch, remote_state)
         var_file = work / 'pipeline.tfvars.json'
         var_file.write_text(json.dumps(worker_values(values, Path(args.platform) / 'terraform'), indent=2, sort_keys=True))
         env = {key: value for key, value in os.environ.items() if not key.startswith('TF_CLI_ARGS') and key not in ('TF_WORKSPACE', 'TF_DATA_DIR')}
         env.update(TF_IN_AUTOMATION='1', TF_WORKSPACE='default', TF_DATA_DIR=str(Path(scratch) / 'tfdata'))
-        run(['init', '-input=false', '-no-color', '-backend-config=bucket=' + state['bucket'],
-             '-backend-config=prefix=' + state['prefix']], work, env)
+        backend = (['-backend-config=bucket=' + state['bucket'], '-backend-config=prefix=' + state['prefix']]
+                   if remote_state else [])
+        run(['init', '-input=false', '-no-color', *backend], work, env)
         run(['validate', '-no-color'], work, env)
         run(['plan', '-input=false', '-no-color', '-lock=false', '-var-file=' + str(var_file), '-out=ci.tfplan',
              *(['-destroy'] if args.mode == 'destroy' else [])], work, env)
         plan = json.loads(run(['show', '-json', 'ci.tfplan'], work, env))
     (out / 'plan.json').write_text(json.dumps(plan))
-    result = dict(summarize(plan), project=args.project, pipeline=args.pipeline, mode=args.mode)
+    result = dict(summarize(plan), project=args.project, pipeline=args.pipeline, mode=args.mode,
+                  new_state=not remote_state)
     (out / 'result.json').write_text(json.dumps(result, indent=2))
     (out / 'summary.md').write_text(summary_markdown(args.project, args.pipeline, args.mode, result))
     print(json.dumps(result))

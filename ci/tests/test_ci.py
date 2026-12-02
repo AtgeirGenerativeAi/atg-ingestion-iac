@@ -198,6 +198,7 @@ if [ "$1" = show ]; then cat {tmp_path / 'plan.json'}; fi
 ''')
     fake.chmod(0o755)
     monkeypatch.setenv('PATH', f'{fake.parent}{os.pathsep}{os.environ["PATH"]}')
+    monkeypatch.setattr(plan_pipeline, 'state_exists', lambda bucket, prefix: True)
     out = tmp_path / 'out'
     assert plan_pipeline.main(['--repo', str(root), '--platform', str(platform), '--project', 'project', '--pipeline', PIPELINE,
                                '--mode', 'plan', '--base-sha', base, '--out', str(out)]) == 0
@@ -211,6 +212,64 @@ if [ "$1" = show ]; then cat {tmp_path / 'plan.json'}; fi
     assert result['replaces'] == ['google_cloud_scheduler_job.trigger']
     assert result['plan_sha256'] == plan_pipeline.summarize(plan)['plan_sha256']
     assert 'Replaced' in (out / 'summary.md').read_text()
+    assert result['new_state'] is False
+
+
+def test_first_deploy_plans_against_an_empty_local_state(repo, tmp_path, monkeypatch):
+    """A new pipeline has no remote state; init must not try to create it with the read-only identity."""
+    root, base = repo
+    platform = tmp_path / 'platform'
+    (platform / 'terraform').mkdir(parents=True)
+    (platform / 'terraform' / 'main.tf').write_text('# root module\n')
+    log = tmp_path / 'terraform.log'
+    (tmp_path / 'plan.json').write_text(json.dumps(plan_with(('google_pubsub_topic.relay', 'google_pubsub_topic', ['create'], {}))))
+    fake = tmp_path / 'bin' / 'terraform'
+    fake.parent.mkdir()
+    fake.write_text(f'''#!/usr/bin/env bash
+echo "$*" >> {log}
+[ -f deployment_backend.tf ] && exit 3
+if [ "$1" = show ]; then cat {tmp_path / 'plan.json'}; fi
+''')
+    fake.chmod(0o755)
+    monkeypatch.setenv('PATH', f'{fake.parent}{os.pathsep}{os.environ["PATH"]}')
+    looked_up = []
+    monkeypatch.setattr(plan_pipeline, 'state_exists', lambda bucket, prefix: looked_up.append((bucket, prefix)) or False)
+    out = tmp_path / 'out'
+    assert plan_pipeline.main(['--repo', str(root), '--platform', str(platform), '--project', 'project', '--pipeline', PIPELINE,
+                               '--mode', 'plan', '--base-sha', base, '--out', str(out)]) == 0
+    assert looked_up and looked_up[0][1] == f'deployment-pipelines/project/{PIPELINE}'
+    calls = log.read_text().splitlines()
+    assert calls[0].split()[0] == 'init' and '-backend-config' not in calls[0]
+    result = json.loads((out / 'result.json').read_text())
+    assert result['new_state'] is True and result['counts']['create'] == 1
+    assert 'empty state' in (out / 'summary.md').read_text()
+
+
+def test_state_lookup_distinguishes_missing_from_errors(monkeypatch):
+    import urllib.error
+    monkeypatch.setattr(plan_pipeline.subprocess, 'run',
+                        lambda *a, **k: plan_pipeline.subprocess.CompletedProcess(a, 0, 'token\n', ''))
+    seen = []
+
+    def respond(code):
+        def urlopen(request, timeout):
+            seen.append(request.full_url)
+            if code == 200:
+                class Ok:
+                    def __enter__(self): return self
+                    def __exit__(self, *exc): return False
+                return Ok()
+            raise urllib.error.HTTPError(request.full_url, code, 'x', {}, None)
+        return urlopen
+
+    monkeypatch.setattr(plan_pipeline.urllib.request, 'urlopen', respond(200))
+    assert plan_pipeline.state_exists('bucket', 'deployment-pipelines/p/x') is True
+    assert seen[0].endswith('/b/bucket/o/deployment-pipelines%2Fp%2Fx%2Fdefault.tfstate?fields=name')
+    monkeypatch.setattr(plan_pipeline.urllib.request, 'urlopen', respond(404))
+    assert plan_pipeline.state_exists('bucket', 'p') is False
+    monkeypatch.setattr(plan_pipeline.urllib.request, 'urlopen', respond(403))
+    with pytest.raises(SystemExit, match='HTTP 403'):
+        plan_pipeline.state_exists('bucket', 'p')
 
 
 def test_comment_body(tmp_path):
