@@ -1,0 +1,245 @@
+{
+  "change_type": "deploy",
+  "deployment_id": "deploy-mx8qpz8h",
+  "platform_ref": "e3f6744e15c0592001899a51a6cf82fc0f6288af",
+  "request": {
+    "alert_configs": [
+      {
+        "alert_type": "stream_failure",
+        "enabled": true,
+        "notification_groups": [],
+        "recipients": [],
+        "threshold": {}
+      },
+      {
+        "alert_type": "no_events",
+        "enabled": false,
+        "notification_groups": [],
+        "recipients": [],
+        "threshold": {
+          "minutes": 15
+        }
+      },
+      {
+        "alert_type": "lag_threshold",
+        "enabled": false,
+        "notification_groups": [],
+        "recipients": [],
+        "threshold": {
+          "lag_seconds": 300
+        }
+      },
+      {
+        "alert_type": "cost_spike",
+        "enabled": false,
+        "notification_groups": [],
+        "recipients": [],
+        "threshold": {
+          "minimum_cost_usd": 1,
+          "spike_multiplier": 2
+        }
+      },
+      {
+        "alert_type": "daily_summary",
+        "enabled": false,
+        "notification_groups": [],
+        "recipients": [],
+        "report_cron": "0 9 * * *",
+        "threshold": {}
+      }
+    ],
+    "alert_delivery": {
+      "email_enabled": true,
+      "notification_groups": [],
+      "recipients": [
+        "e2e-ui@atgeir.test"
+      ],
+      "slack_enabled": false
+    },
+    "auth_method": "application_default",
+    "aws_region": "",
+    "aws_sqs_queue_url": "",
+    "bq_dataset_id": "e2e_target",
+    "bq_project_id": "atg-ingestion-iac",
+    "bq_table_id": "orders",
+    "configuration_snapshot": {
+      "alert_delivery": {
+        "email_enabled": true,
+        "notification_groups": [],
+        "pipeline_id": "a6150578-7bf5-485e-9fb5-9cadc0359a0c",
+        "recipients": [
+          "e2e-ui@atgeir.test"
+        ],
+        "slack_enabled": false,
+        "updated_at": "2026-12-04T08:47:15.504668+00:00",
+        "updated_by": "e2e-ui@atgeir.test"
+      },
+      "alerts": [
+        {
+          "alert_id": "1aec4517-1e31-507f-8491-d8c36da91183",
+          "alert_type": "cost_spike",
+          "created_by": "e2e-ui@atgeir.test",
+          "enabled": false,
+          "notification_groups": [],
+          "pipeline_id": "a6150578-7bf5-485e-9fb5-9cadc0359a0c",
+          "recipients": [
+            "e2e-ui@atgeir.test"
+          ],
+          "severity": "warning",
+          "severity_value": 30,
+          "slack_webhook": "[REDACTED]",
+          "threshold": {
+            "minimum_cost_usd": 1,
+            "spike_multiplier": 2
+          },
+          "updated_at": "2026-12-04T08:47:15.504668"
+        },
+        {
+          "alert_id": "409bf46b-50bf-5db9-9a00-84a58e941540",
+          "alert_type": "stream_failure",
+          "created_by": "e2e-ui@atgeir.test",
+          "enabled": true,
+          "notification_groups": [],
+          "pipeline_id": "a6150578-7bf5-485e-9fb5-9cadc0359a0c",
+          "recipients": [
+            "e2e-ui@atgeir.test"
+          ],
+          "severity": "critical",
+          "severity_value": 5,
+          "slack_webhook": "[REDACTED]",
+          "threshold": {},
+          "updated_at": "2026-12-04T08:47:15.504668"
+        },
+        {
+          "alert_id": "8249d4c4-4c7d-52c6-bf05-caed7c9b76d5",
+          "alert_type": "no_events",
+          "created_by": "e2e-ui@atgeir.test",
+          "enabled": false,
+          "notification_groups": [],
+          "pipeline_id": "a6150578-7bf5-485e-9fb5-9cadc0359a0c",
+          "recipients": [
+            "e2e-ui@atgeir.test"
+          ],
+          "severity": "warning",
+          "severity_value": 10,
+          "slack_webhook": "[REDACTED]",
+          "threshold": {
+            "minutes": 15
+          },
+          "updated_at": "2026-12-04T08:47:15.504668"
+        },
+        {
+          "alert_id": "9b2ce5d8-b123-5e62-9812-d4b2b3a0bd09",
+          "alert_type": "daily_summary",
+          "created_by": "e2e-ui@atgeir.test",
+          "enabled": false,
+          "notification_groups": [],
+          "pipeline_id": "a6150578-7bf5-485e-9fb5-9cadc0359a0c",
+          "recipients": [
+            "e2e-ui@atgeir.test"
+          ],
+          "report_cron": "0 9 * * *",
+          "severity": "info",
+          "severity_value": 0,
+          "slack_webhook": "[REDACTED]",
+          "threshold": {},
+          "updated_at": "2026-12-04T08:47:15.504668"
+        },
+        {
+          "alert_id": "cc576c1f-158c-5018-8170-35903cf1e3a8",
+          "alert_type": "lag_threshold",
+          "created_by": "e2e-ui@atgeir.test",
+          "enabled": false,
+          "notification_groups": [],
+          "pipeline_id": "a6150578-7bf5-485e-9fb5-9cadc0359a0c",
+          "recipients": [
+            "e2e-ui@atgeir.test"
+          ],
+          "severity": "critical",
+          "severity_value": 5,
+          "slack_webhook": "[REDACTED]",
+          "threshold": {
+            "lag_seconds": 300
+          },
+          "updated_at": "2026-12-04T08:47:15.504668"
+        }
+      ],
+      "mappings": [
+        {
+          "allow_schema_merge": false,
+          "array_handling_mode": "JSON",
+          "created_at": "2026-12-04T08:47:06.472186",
+          "created_by": "e2e-ui@atgeir.test",
+          "custom_logic_pl_split": "[REDACTED]",
+          "dedupe_policy": {
+            "dedupe_enabled": true,
+            "dedupe_window_seconds": 3600
+          },
+          "enabled": true,
+          "event_id_path": [
+            "$.order_id"
+          ],
+          "event_time_path": "$.event_time",
+          "flattening_mode": "NO",
+          "pipeline_id": "a6150578-7bf5-485e-9fb5-9cadc0359a0c",
+          "sink_id": "34219714-89ea-5ff1-9b55-894d5231b14a",
+          "sink_map_id": "f69c95c4-f4c1-5042-a035-d7f2f5169bf3",
+          "updated_at": "2026-12-04T08:47:06.472186"
+        }
+      ]
+    },
+    "created_by": "e2e-ui@atgeir.test",
+    "deep_array_mode": "EXPLODE",
+    "deployment_id": "deploy-mx8qpz8h",
+    "destination_configs": [
+      {
+        "config": {
+          "dataset_id": "e2e_target",
+          "project_id": "atg-ingestion-iac",
+          "table_id": "orders"
+        },
+        "sink_type": "bigquery_storage_write"
+      }
+    ],
+    "env_name": "dev",
+    "flattening_mode": "NO",
+    "force_dataflow_restart": false,
+    "function_name": "atg-ing-iac-pipe-event-streaming-platform-fn",
+    "location": "asia-south1",
+    "migrate_pubsub_subscription": false,
+    "orchestrator_service_name": "orchestrator-atg-ing-iac-pipe",
+    "pipeline_id": "a6150578-7bf5-485e-9fb5-9cadc0359a0c",
+    "pipeline_name": "e2e-orders-source_1796373923711",
+    "pipeline_prefix": "atg-ing-iac-pipe",
+    "project_id": "atg-ingestion-iac",
+    "project_prefix": "atg-ing-iac",
+    "region": "asia-south1",
+    "retained_source_subscriptions": {},
+    "runtime_mode": "dataflow",
+    "scheduler_cron": "*/25 * * * *",
+    "scheduler_enabled": false,
+    "scheduler_job_name": "atg-ing-iac-pipe-event-streaming-platform-job-mx8qpz8h",
+    "scheduler_paused": true,
+    "scheduler_timezone": "Etc/UTC",
+    "shared_streaming_cf_url": "https://asia-south1-atg-ingestion-iac.cloudfunctions.net/atg-ing-iac-pipe-event-streaming-platform-fn",
+    "source_bucket_name": "atg-ingestion-iac-source-code",
+    "source_object_name": "artifacts/code.zip",
+    "source_pubsub_subscription": "projects/atg-ingestion-iac/subscriptions/pipeline-a6150578-7bf5-485e-9fb5-9cadc0359a0c",
+    "source_pubsub_subscription_managed": true,
+    "source_pubsub_topic": "projects/atg-ingestion-iac/topics/e2e-orders",
+    "source_type": "gcp_pubsub",
+    "source_zip_path": "../streaming/export/code.zip",
+    "sql_db_name": "atg_ing_iac_db",
+    "sql_instance_name": "atg-ing-iac-pg-control-plane-db",
+    "sql_user_name": "atg_ing_iac_user",
+    "sql_user_password_secret_id": "atg-ing-iac-pipe-atg-ingestion-iac-sql-user-password",
+    "subnet_cidr": "10.10.0.0/24",
+    "subnet_name": "subnet-atg-ing-iac-pipe",
+    "terraform_deployer_member": "serviceAccount:sa-cp-a9036a1ff6-or@atg-ingestion-iac.iam.gserviceaccount.com",
+    "vpc_name": "vpc-atg-ing-iac-pipe"
+  },
+  "terraform_state": {
+    "bucket": "atg-ingestion-iac-source-code",
+    "prefix": "deployment-pipelines/atg-ingestion-iac/a6150578-7bf5-485e-9fb5-9cadc0359a0c"
+  }
+}
